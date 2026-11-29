@@ -43,8 +43,21 @@ type Snapshot = {
   allSourcesOk: boolean;
   collectorAgentId: string | null;
   routine: { status: string; id: string } | null;
-  agents: { id: string; name: string; status: string }[];
+  agents: {
+    id: string;
+    name: string;
+    status: string;
+    role: string;
+    reportsTo: string | null;
+    canAssignTasks: boolean;
+  }[];
 };
+type CompanyUser = {
+  principalId: string;
+  status: string;
+  user?: { name?: string | null; email?: string | null } | null;
+};
+const companyApi = `/api/companies/${encodeURIComponent(companyId ?? "")}`;
 let data: Snapshot = {
   tasks: [],
   ownerUserId: "",
@@ -142,21 +155,18 @@ async function createPaperclipIssue(
   taskId: string,
   draft: Record<string, unknown>,
 ) {
-  const response = await fetch(
-    `/api/companies/${encodeURIComponent(companyId ?? "")}/issues`,
-    {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...draft,
-        visibility: "private",
-        status: "backlog",
-        idempotencyKey: `${PLUGIN}:${data.ownerUserId}:${taskId}`,
-        allowDuplicate: true,
-      }),
-    },
-  );
+  const response = await fetch(`${companyApi}/issues`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...draft,
+      visibility: "private",
+      status: "backlog",
+      idempotencyKey: `${PLUGIN}:${data.ownerUserId}:${taskId}`,
+      allowDuplicate: true,
+    }),
+  });
   const value = await response.json().catch(() => null);
   if (!response.ok && typeof value?.error === "string")
     throw new Error(value.error);
@@ -235,9 +245,10 @@ root.insertAdjacentHTML(
     <div class="form-grid">
       <label class="wide">Task<input name="title" required maxlength="500"></label>
       <label class="wide">Description<textarea name="description"></textarea></label>
+      <label>Assignee<select name="assignee"><option value="">Unassigned</option><option value="me">Me</option></select></label>
       <label>Priority<select name="priority"><option value="high">P1 · High</option><option value="medium">P2 · Normal</option><option value="low">P3 · Low</option></select></label>
     </div>
-    <p>A private, unassigned task will be created in Paperclip.</p>
+    <p>The task will be added to the Paperclip backlog as private.</p>
     <div class="error" role="alert" hidden></div>
     <div class="footer"><button type="button">Cancel</button><button type="submit" class="primary">Create Paperclip task</button></div>
   </form>
@@ -253,7 +264,18 @@ const issueTitle =
   issueForm.querySelector<HTMLInputElement>("input[name=title]")!;
 const issueDescription =
   issueForm.querySelector<HTMLTextAreaElement>("textarea")!;
-const issuePriority = issueForm.querySelector<HTMLSelectElement>("select")!;
+const issuePriority = issueForm.querySelector<HTMLSelectElement>(
+  "select[name=priority]",
+)!;
+const issueAssignee = issueForm.querySelector<HTMLSelectElement>(
+  "select[name=assignee]",
+)!;
+const issueDraftFields = [
+  issueTitle,
+  issueDescription,
+  issuePriority,
+  issueAssignee,
+];
 const issueSubmit = issueForm.querySelector<HTMLButtonElement>(
   "button[type=submit]",
 )!;
@@ -264,13 +286,44 @@ const issueError = issueForm.querySelector<HTMLElement>("[role=alert]")!;
 let issueTaskId = "";
 let createdIssue: PaperclipIssue | null = null;
 
+function loadAssignees() {
+  const agents = data.agents
+    .filter((agent) => agent.canAssignTasks !== false)
+    .sort((a, b) => a.name.localeCompare(b.name, i18n.locale));
+  const chief = agents.find(
+    (agent) => agent.role === "ceo" && !agent.reportsTo,
+  );
+  issueAssignee.length = 2;
+  for (const agent of agents)
+    issueAssignee.add(new Option(agent.name, `agent:${agent.id}`));
+  issueAssignee.value = chief ? `agent:${chief.id}` : "";
+
+  const request = new AbortController();
+  issueDialog.addEventListener("close", () => request.abort(), { once: true });
+  void fetch(`${companyApi}/user-directory`, { signal: request.signal })
+    .then(async (response): Promise<{ users?: CompanyUser[] }> =>
+      response.ok ? response.json() : {},
+    )
+    .then(({ users }) => {
+      if (request.signal.aborted || !Array.isArray(users)) return;
+      const seen = new Set([data.ownerUserId]);
+      for (const member of users) {
+        const name = member.user?.name?.trim() || member.user?.email?.trim();
+        if (member.status !== "active" || seen.has(member.principalId) || !name)
+          continue;
+        seen.add(member.principalId);
+        issueAssignee.add(new Option(name, `user:${member.principalId}`));
+      }
+    })
+    .catch(() => {
+      // Agent and self assignment remain available if the human directory is unreachable.
+    });
+}
+
 function openPaperclipTask(task: Task) {
   issueTaskId = task.doc_id;
   createdIssue = null;
-  issueTitle.disabled =
-    issueDescription.disabled =
-    issuePriority.disabled =
-      false;
+  for (const field of issueDraftFields) field.disabled = false;
   issueTitle.value = task.title;
   const sections: [string, string | null][] = [
     ["Due date", task.due],
@@ -286,6 +339,7 @@ function openPaperclipTask(task: Task) {
   issuePriority.value = ["high", "medium", "low"][task.prio - 1]!;
   issueError.hidden = true;
   issueDialog.showModal();
+  loadAssignees();
   issueTitle.focus();
 }
 
@@ -305,16 +359,21 @@ issueForm.onsubmit = async (event) => {
   }
   issueError.hidden = true;
   issueSubmit.disabled = issueCancel.disabled = true;
+  for (const field of issueDraftFields) field.disabled = true;
+  const assignee = issueAssignee.value;
   try {
     createdIssue ??= await createPaperclipIssue(issueTaskId, {
       title,
       description: issueDescription.value.trim() || null,
       priority: issuePriority.value,
+      ...(assignee.startsWith("agent:") && {
+        assigneeAgentId: assignee.slice(6),
+      }),
+      ...(assignee.startsWith("user:") && {
+        assigneeUserId: assignee.slice(5),
+      }),
+      ...(assignee === "me" && { assigneeUserId: data.ownerUserId }),
     });
-    issueTitle.disabled =
-      issueDescription.disabled =
-      issuePriority.disabled =
-        true;
     const linked = paperclipIssue(
       await api({
         op: "link_paperclip_issue",
@@ -339,6 +398,8 @@ issueForm.onsubmit = async (event) => {
       : i18n.message(e instanceof Error ? e.message : String(e));
   } finally {
     issueSubmit.disabled = issueCancel.disabled = false;
+    if (!createdIssue)
+      for (const field of issueDraftFields) field.disabled = false;
   }
 };
 // Capture only plugin-owned static copy before any task data or drafts are rendered.

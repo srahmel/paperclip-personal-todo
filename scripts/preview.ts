@@ -21,7 +21,36 @@ await db.exec(
   ),
 );
 const clients = new Set<import("node:http").ServerResponse>();
-const previewIssues = new Map<string, PaperclipIssue>();
+const previewAgents = [
+  {
+    id: "24327172-f799-4a3d-b603-523d4a289b27",
+    name: "Example Chief",
+    role: "ceo",
+    reportsTo: null,
+    status: "idle",
+  },
+  {
+    id: "b5725746-7bfb-4a6e-a9fb-67f18d3625fd",
+    name: "Example Specialist",
+    role: "engineer",
+    reportsTo: "24327172-f799-4a3d-b603-523d4a289b27",
+    status: "idle",
+  },
+];
+const previewUsers = [
+  {
+    principalId: "preview-colleague",
+    status: "active",
+    user: { name: "Example Colleague" },
+  },
+];
+const previewIssues = new Map<
+  string,
+  PaperclipIssue & {
+    assigneeAgentId?: string | null;
+    assigneeUserId?: string | null;
+  }
+>();
 const ctx = {
   db: {
     namespace: ns,
@@ -40,7 +69,7 @@ const ctx = {
   activity: { async log() {} },
   agents: {
     async list() {
-      return [{ id: "preview-importer", name: "Import-Agent", status: "idle" }];
+      return previewAgents;
     },
     async get(id: string) {
       return { id, status: "idle" };
@@ -172,6 +201,20 @@ for (const provider of ["outlook", "teams", "fyxer"])
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/api/companies/preview/user-directory") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ users: previewUsers }));
+      return;
+    }
+    if (url.pathname.startsWith("/preview/issues/")) {
+      const id = url.pathname.split("/").at(-1);
+      const issue = [...previewIssues.values()].find(
+        (issue) => issue.id === id,
+      );
+      res.writeHead(issue ? 200 : 404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(issue ?? { error: "Unknown preview task" }));
+      return;
+    }
     if (url.pathname.includes("/bridge/stream/")) {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -200,14 +243,25 @@ const server = createServer(async (req, res) => {
         if (
           issue.visibility !== "private" ||
           !issue.idempotencyKey ||
-          issue.assigneeAgentId ||
-          issue.assigneeUserId
+          (issue.assigneeAgentId &&
+            !previewAgents.some(
+              (agent) => agent.id === issue.assigneeAgentId,
+            )) ||
+          (issue.assigneeUserId &&
+            ![
+              scope.userId,
+              ...previewUsers.map((user) => user.principalId),
+            ].includes(issue.assigneeUserId))
         )
-          throw new Error("Expected a private draft with an idempotency key");
+          throw new Error(
+            "Expected a private draft with a valid assignee and an idempotency key",
+          );
         const existing = previewIssues.get(issue.idempotencyKey);
         const result = existing ?? {
           id: randomUUID(),
           identifier: `PREVIEW-${previewIssues.size + 1}`,
+          assigneeAgentId: issue.assigneeAgentId,
+          assigneeUserId: issue.assigneeUserId,
         };
         previewIssues.set(issue.idempotencyKey, result);
         res.writeHead(existing ? 200 : 201, {

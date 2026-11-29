@@ -55,7 +55,7 @@ Optional access profiles for **Softeria Microsoft 365 MCP** and **Microsoft Play
 
 ## Data and editing
 
-Expand a board entry and choose **Create Paperclip task** to review an editable draft with the entry's title, priority, due date, and notes. The new task goes into the Paperclip backlog as a private, unassigned task. The board keeps the personal entry and shows a link to the Paperclip task.
+Expand a board entry and choose **Create Paperclip task** to review an editable draft with the entry's title, priority, due date, and notes. Choose a Paperclip agent, a team member, yourself, or **Unassigned**. The organization's root agent (chief of staff) is preselected when available. The new task goes into the Paperclip backlog as a private task. The board keeps the personal entry and shows a link to the Paperclip task.
 
 - Each task is a separate JSON document in the `tasks` PostgreSQL table within the host-isolated plugin schema.
 - All queries are scoped to the organization and authenticated user. An explicitly selected collector can read and import into its bound board only.

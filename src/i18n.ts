@@ -100,8 +100,11 @@ export const german: Record<string, string> = {
   Edit: "Bearbeiten",
   "Create Paperclip task": "Paperclip-Aufgabe erstellen",
   "Open {identifier}": "{identifier} öffnen",
-  "A private, unassigned task will be created in Paperclip.":
-    "In Paperclip wird eine private Aufgabe ohne Zuweisung erstellt.",
+  Assignee: "Zuständig",
+  Unassigned: "Ohne Zuweisung",
+  Me: "Ich",
+  "The task will be added to the Paperclip backlog as private.":
+    "Die Aufgabe wird privat im Paperclip-Backlog angelegt.",
   Description: "Beschreibung",
   "Paperclip could not confirm task creation. Try again.":
     "Paperclip konnte das Erstellen der Aufgabe nicht bestätigen. Versuche es erneut.",

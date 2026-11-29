@@ -193,7 +193,14 @@ export function createService(ctx: PluginContext) {
             .filter(
               (x) => !["terminated", "pending_approval"].includes(x.status),
             )
-            .map((x) => ({ id: x.id, name: x.name, status: x.status }))
+            .map((x) => ({
+              id: x.id,
+              name: x.name,
+              status: x.status,
+              role: x.role,
+              reportsTo: x.reportsTo,
+              canAssignTasks: x.orgChainHealth?.status !== "invalid_org_chain",
+            }))
         : [],
     };
   }
