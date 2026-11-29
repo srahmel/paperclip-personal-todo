@@ -98,6 +98,15 @@ export const german: Record<string, string> = {
   "Completion evidence": "Abschlussnachweis",
   Sources: "Herkunft",
   Edit: "Bearbeiten",
+  "Create Paperclip task": "Paperclip-Aufgabe erstellen",
+  "Open {identifier}": "{identifier} öffnen",
+  "A private, unassigned task will be created in Paperclip.":
+    "In Paperclip wird eine private Aufgabe ohne Zuweisung erstellt.",
+  Description: "Beschreibung",
+  "Paperclip could not confirm task creation. Try again.":
+    "Paperclip konnte das Erstellen der Aufgabe nicht bestätigen. Versuche es erneut.",
+  "The task was created. Try again to save the link.":
+    "Die Aufgabe wurde erstellt. Versuche es erneut, um den Link zu speichern.",
   "updated {date}": "geändert {date}",
   "Open the task board from My tasks in Paperclip.":
     "Öffne das Aufgaben-Board über „Meine Aufgaben“ in Paperclip.",

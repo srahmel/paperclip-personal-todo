@@ -11,6 +11,7 @@ import {
   makeTask,
   mergeTask,
   object,
+  paperclipIssue,
   PROVIDERS,
   text,
   type Provider,
@@ -184,6 +185,7 @@ export function createService(ctx: PluginContext) {
       lastReport,
       allSourcesOk,
       ownerUserId: s.userId,
+      supportsPaperclipTaskCreation: includeAgents,
       collectorAgentId: b?.collector_agent_id ?? null,
       routine,
       agents: includeAgents
@@ -383,6 +385,21 @@ export function createService(ctx: PluginContext) {
         changed(s);
         await audit(s, "Persönliche Aufgabe bearbeitet");
         return t;
+      });
+    if (op === "link_paperclip_issue")
+      return serial(s, async () => {
+        const old = (await tasks(s)).find((t) => t.doc_id === v.doc_id);
+        if (!old) throw new BoardError(404, "Task not found.");
+        if (old.paperclipIssue) return old.paperclipIssue;
+        const issue = paperclipIssue(v.issue);
+        if (!issue) throw new BoardError(400, "Invalid data.");
+        await save(
+          s,
+          { ...old, paperclipIssue: issue, revision: old.revision + 1 },
+          old.revision,
+        );
+        changed(s);
+        return issue;
       });
     if (op === "ingest") return ingest(s, v);
     if (op === "report") return report(s, v);

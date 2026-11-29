@@ -87,6 +87,41 @@ afterAll(async () => {
   await db.close();
 });
 describe("persistent personal tasks", () => {
+  it("retains the first Paperclip link for an entry across retries, edits and imports", async () => {
+    await service.ingest(scope, input);
+    const [task] = await service.tasks(scope);
+    const issue = {
+      id: "ba4b3ffc-557e-449d-b65c-e94b37617a44",
+      identifier: "EXAMPLE-17",
+    };
+    const body = { op: "link_paperclip_issue", doc_id: task.doc_id, issue };
+    await expect(
+      service.command({ ...scope, userId: "other-user" }, body),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      service.command(scope, { ...body, issue: { id: "//example.com" } }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(service.command(scope, body)).resolves.toEqual(issue);
+    await expect(
+      service.command(scope, {
+        ...body,
+        issue: {
+          id: "38099a53-7c5e-4074-9cb0-9354cc3aefbd",
+          identifier: "EXAMPLE-18",
+        },
+      }),
+    ).resolves.toEqual(issue);
+    await service.command(scope, {
+      op: "update",
+      doc_id: task.doc_id,
+      revision: task.revision + 1,
+      patch: { note: "My note" },
+    });
+    await service.ingest(scope, input);
+    expect(await service.tasks(scope)).toMatchObject([
+      { paperclipIssue: issue, status: "open", note: "My note" },
+    ]);
+  });
   it("supports the authenticated CLI import contract and tracks its run", async () => {
     await service.command(scope, { op: "configure", agentId: "agent-a" });
     const request = {

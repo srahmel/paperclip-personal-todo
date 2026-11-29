@@ -17,6 +17,21 @@ export type Source = {
   provider?: Provider;
   externalId?: string;
 };
+export type PaperclipIssue = { id: string; identifier: string };
+
+export function paperclipIssue(value: unknown): PaperclipIssue | null {
+  if (!value || typeof value !== "object") return null;
+  const { id, identifier } = value as Record<string, unknown>;
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ||
+    typeof identifier !== "string" ||
+    !/^[\w-]+-\d+$/.test(identifier)
+  )
+    return null;
+  return { id, identifier };
+}
+
 export type Task = {
   doc_id: string;
   kind: "mine" | "delegated";
@@ -45,6 +60,7 @@ export type Task = {
   protectedFields: string[];
   hintAt?: string;
   completionEvidence?: string;
+  paperclipIssue?: PaperclipIssue;
 };
 export type Candidate = Partial<Task> & {
   title: string;

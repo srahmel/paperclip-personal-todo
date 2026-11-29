@@ -20,6 +20,8 @@ function useHostLocale() {
 }
 export function BoardPage() {
   const context = useHostContext();
+  const navigation = useHostNavigation();
+  const issuesPath = navigation.resolveHref("/issues");
   const locale = useHostLocale();
   const frame = useRef<HTMLIFrameElement>(null);
   // Copy the host's presentation settings, never its application data.
@@ -73,9 +75,11 @@ export function BoardPage() {
           '<div id="app"></div>',
           '<div id="app" data-company-id="' +
             encodeURIComponent(context.companyId ?? "") +
+            '" data-issues-path="' +
+            encodeURIComponent(issuesPath) +
             '"></div>',
         ),
-    [context.companyId],
+    [context.companyId, issuesPath],
   );
   if (!context.companyId)
     return <p>{createI18n(locale).t("Select your organization.")}</p>;

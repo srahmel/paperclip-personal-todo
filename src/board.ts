@@ -2,6 +2,8 @@ import { createI18n } from "./i18n.js";
 import {
   AREAS,
   localDay,
+  paperclipIssue,
+  type PaperclipIssue,
   type Task,
   type SourceState,
   type Source,
@@ -11,6 +13,7 @@ const companyId =
   document.querySelector<HTMLElement>("#app")?.dataset.companyId ??
   new URLSearchParams(location.search).get("companyId");
 const root = document.querySelector<HTMLElement>("#app")!;
+const issuesPath = decodeURIComponent(root.dataset.issuesPath ?? "");
 let i18n = createI18n(document.documentElement.lang);
 const tr = (key: string, values?: Record<string, string | number>) =>
   i18n.t(key, values);
@@ -33,6 +36,8 @@ const providers = {
 };
 type Snapshot = {
   tasks: Task[];
+  ownerUserId: string;
+  supportsPaperclipTaskCreation?: boolean;
   sources: SourceState[];
   lastReport: string | null;
   allSourcesOk: boolean;
@@ -42,6 +47,7 @@ type Snapshot = {
 };
 let data: Snapshot = {
   tasks: [],
+  ownerUserId: "",
   sources: [],
   lastReport: null,
   allSourcesOk: false,
@@ -132,6 +138,35 @@ async function api(body?: Record<string, unknown>) {
   if (!response.ok) throw new Error(value.error ?? tr("The request failed."));
   return value;
 }
+async function createPaperclipIssue(
+  taskId: string,
+  draft: Record<string, unknown>,
+) {
+  const response = await fetch(
+    `/api/companies/${encodeURIComponent(companyId ?? "")}/issues`,
+    {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...draft,
+        visibility: "private",
+        status: "backlog",
+        idempotencyKey: `${PLUGIN}:${data.ownerUserId}:${taskId}`,
+        allowDuplicate: true,
+      }),
+    },
+  );
+  const value = await response.json().catch(() => null);
+  if (!response.ok && typeof value?.error === "string")
+    throw new Error(value.error);
+  const issue = response.ok && paperclipIssue(value);
+  if (!issue)
+    throw new Error(
+      tr("Paperclip could not confirm task creation. Try again."),
+    );
+  return issue;
+}
 async function refresh() {
   try {
     data = await api();
@@ -192,6 +227,120 @@ root.innerHTML = `<main><div class="heading"><div><h1>Personal Task Board</h1><p
 const selectArea = document.querySelector<HTMLSelectElement>("#area")!;
 const form = document.querySelector<HTMLFormElement>("#task-form")!;
 const dialog = document.querySelector<HTMLDialogElement>("#editor")!;
+root.insertAdjacentHTML(
+  "beforeend",
+  `<dialog id="paperclip-task-dialog" aria-labelledby="paperclip-task-title">
+  <div class="dialog-head"><h2 id="paperclip-task-title">Create Paperclip task</h2></div>
+  <form id="paperclip-task-form">
+    <div class="form-grid">
+      <label class="wide">Task<input name="title" required maxlength="500"></label>
+      <label class="wide">Description<textarea name="description"></textarea></label>
+      <label>Priority<select name="priority"><option value="high">P1 · High</option><option value="medium">P2 · Normal</option><option value="low">P3 · Low</option></select></label>
+    </div>
+    <p>A private, unassigned task will be created in Paperclip.</p>
+    <div class="error" role="alert" hidden></div>
+    <div class="footer"><button type="button">Cancel</button><button type="submit" class="primary">Create Paperclip task</button></div>
+  </form>
+</dialog>`,
+);
+const issueDialog = document.querySelector<HTMLDialogElement>(
+  "#paperclip-task-dialog",
+)!;
+const issueForm = document.querySelector<HTMLFormElement>(
+  "#paperclip-task-form",
+)!;
+const issueTitle =
+  issueForm.querySelector<HTMLInputElement>("input[name=title]")!;
+const issueDescription =
+  issueForm.querySelector<HTMLTextAreaElement>("textarea")!;
+const issuePriority = issueForm.querySelector<HTMLSelectElement>("select")!;
+const issueSubmit = issueForm.querySelector<HTMLButtonElement>(
+  "button[type=submit]",
+)!;
+const issueCancel = issueForm.querySelector<HTMLButtonElement>(
+  "button[type=button]",
+)!;
+const issueError = issueForm.querySelector<HTMLElement>("[role=alert]")!;
+let issueTaskId = "";
+let createdIssue: PaperclipIssue | null = null;
+
+function openPaperclipTask(task: Task) {
+  issueTaskId = task.doc_id;
+  createdIssue = null;
+  issueTitle.disabled =
+    issueDescription.disabled =
+    issuePriority.disabled =
+      false;
+  issueTitle.value = task.title;
+  const sections: [string, string | null][] = [
+    ["Due date", task.due],
+    ["Latest update", task.hint],
+    ["How the assistant can help", task.help],
+    ["Required input / Context", task.needs],
+    ["Your note", task.note],
+  ];
+  issueDescription.value = sections
+    .filter(([, value]) => value?.trim())
+    .map(([label, value]) => `${tr(label)}\n${value}`)
+    .join("\n\n");
+  issuePriority.value = ["high", "medium", "low"][task.prio - 1]!;
+  issueError.hidden = true;
+  issueDialog.showModal();
+  issueTitle.focus();
+}
+
+issueCancel.onclick = () => issueDialog.close();
+issueDialog.oncancel = (event) => {
+  if (issueSubmit.disabled) event.preventDefault();
+};
+issueForm.onsubmit = async (event) => {
+  event.preventDefault();
+  if (issueSubmit.disabled) return;
+  const title = issueTitle.value.trim();
+  if (!title) {
+    issueError.hidden = false;
+    issueError.textContent = tr("Enter a title.");
+    issueTitle.focus();
+    return;
+  }
+  issueError.hidden = true;
+  issueSubmit.disabled = issueCancel.disabled = true;
+  try {
+    createdIssue ??= await createPaperclipIssue(issueTaskId, {
+      title,
+      description: issueDescription.value.trim() || null,
+      priority: issuePriority.value,
+    });
+    issueTitle.disabled =
+      issueDescription.disabled =
+      issuePriority.disabled =
+        true;
+    const linked = paperclipIssue(
+      await api({
+        op: "link_paperclip_issue",
+        doc_id: issueTaskId,
+        issue: createdIssue,
+      }),
+    );
+    if (!linked) throw new Error("Invalid data.");
+    data.tasks = data.tasks.map((task) =>
+      task.doc_id === issueTaskId ? { ...task, paperclipIssue: linked } : task,
+    );
+    issueDialog.close();
+    renderList();
+    await refresh();
+    [...root.querySelectorAll<HTMLAnchorElement>("[data-paperclip-issue]")]
+      .find((link) => link.dataset.paperclipIssue === linked.id)
+      ?.focus();
+  } catch (e) {
+    issueError.hidden = false;
+    issueError.textContent = createdIssue
+      ? tr("The task was created. Try again to save the link.")
+      : i18n.message(e instanceof Error ? e.message : String(e));
+  } finally {
+    issueSubmit.disabled = issueCancel.disabled = false;
+  }
+};
 // Capture only plugin-owned static copy before any task data or drafts are rendered.
 const staticText: [Text, string][] = [];
 const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -754,9 +903,27 @@ function renderList() {
         const sources = el("dd");
         for (const s of [t.source, ...t.sources]) sources.append(sourceLink(s));
         dl.append(sources);
+        const actions = el("div", undefined, "action-row");
+        actions.append(button(tr("Edit"), () => openEditor(t)));
+        if (issuesPath && t.paperclipIssue) {
+          const issue = t.paperclipIssue;
+          const link = el(
+            "a",
+            tr("Open {identifier}", { identifier: issue.identifier }),
+            "source-link",
+          );
+          link.href = `${issuesPath}/${encodeURIComponent(issue.id)}`;
+          link.target = "_top";
+          link.dataset.paperclipIssue = issue.id;
+          actions.append(link);
+        } else if (issuesPath && data.supportsPaperclipTaskCreation) {
+          actions.append(
+            button(tr("Create Paperclip task"), () => openPaperclipTask(t)),
+          );
+        }
         details.append(
           dl,
-          button(tr("Edit"), () => openEditor(t)),
+          actions,
           el(
             "div",
             t.doc_id +

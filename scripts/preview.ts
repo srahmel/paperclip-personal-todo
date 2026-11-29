@@ -1,13 +1,15 @@
 // Isolated visual test host. Synthetic data only; never connects to Paperclip or Office.
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { createIssueSchema } from "@paperclipai/shared";
 import type {
   PluginContext,
   PluginApiRequestInput,
 } from "@paperclipai/plugin-sdk";
 import { createService } from "../src/service.js";
-import { localDay } from "../src/model.js";
+import { localDay, type PaperclipIssue } from "../src/model.js";
 import { resolveLocale } from "../src/i18n.js";
 const ns = "plugin_personal_todo_f8dc7ec3ac",
   db = new PGlite();
@@ -19,6 +21,7 @@ await db.exec(
   ),
 );
 const clients = new Set<import("node:http").ServerResponse>();
+const previewIssues = new Map<string, PaperclipIssue>();
 const ctx = {
   db: {
     namespace: ns,
@@ -179,11 +182,39 @@ const server = createServer(async (req, res) => {
       req.on("close", () => clients.delete(res));
       return;
     }
-    if (url.pathname.endsWith("/api/board")) {
+    if (
+      url.pathname.endsWith("/api/board") ||
+      url.pathname === "/api/companies/preview/issues"
+    ) {
       let body = "";
       for await (const chunk of req) {
         body += String(chunk);
         if (body.length > 1000000) throw new Error("Too large");
+      }
+      const payload = body ? JSON.parse(body) : {};
+      if (
+        url.pathname === "/api/companies/preview/issues" &&
+        req.method === "POST"
+      ) {
+        const issue = createIssueSchema.parse(payload);
+        if (
+          issue.visibility !== "private" ||
+          !issue.idempotencyKey ||
+          issue.assigneeAgentId ||
+          issue.assigneeUserId
+        )
+          throw new Error("Expected a private draft with an idempotency key");
+        const existing = previewIssues.get(issue.idempotencyKey);
+        const result = existing ?? {
+          id: randomUUID(),
+          identifier: `PREVIEW-${previewIssues.size + 1}`,
+        };
+        previewIssues.set(issue.idempotencyKey, result);
+        res.writeHead(existing ? 200 : 201, {
+          "Content-Type": "application/json",
+        });
+        res.end(JSON.stringify(result));
+        return;
       }
       const value = await service.api({
         routeKey: req.method === "GET" ? "snapshot" : "command",
@@ -193,7 +224,7 @@ const server = createServer(async (req, res) => {
           actorId: "preview-user",
           userId: "preview-user",
         },
-        body: body ? JSON.parse(body) : {},
+        body: payload,
         query: {},
       } as PluginApiRequestInput);
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -205,7 +236,12 @@ const server = createServer(async (req, res) => {
       "utf8",
     );
     const locale = resolveLocale(url.searchParams.get("lang"));
-    html = html.replace('<html lang="en">', '<html lang="' + locale + '">');
+    html = html
+      .replace('<html lang="en">', '<html lang="' + locale + '">')
+      .replace(
+        '<div id="app"></div>',
+        '<div id="app" data-issues-path="%2Fpreview%2Fissues"></div>',
+      );
     if (url.searchParams.get("controls") === "1") {
       // Preview-only controls exercise live language changes without production settings.
       html = html
