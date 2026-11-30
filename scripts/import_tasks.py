@@ -3,6 +3,7 @@
 python import_tasks.py list
 python import_tasks.py upsert --payload /path/to/tasks.json
 python import_tasks.py report --payload /path/to/source-status.json
+python import_tasks.py dispatch
 """
 import argparse
 import json
@@ -11,10 +12,79 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote, urlencode
+
+
+def post_json(url, value, headers):
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(value, ensure_ascii=False).encode('utf-8'),
+        headers={**headers, 'Content-Type': 'application/json'},
+        method='POST',
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def dispatch(base, board_url, company, headers):
+    if 'X-Paperclip-Run-Id' not in headers:
+        raise ValueError('The handoff requires a Paperclip run ID.')
+    issue_url = base + '/api/companies/' + quote(company, safe='') + '/issues'
+    run_id = headers['X-Paperclip-Run-Id']
+    run = None
+    result = {'dispatched': 0, 'errors': 0}
+    for _ in range(5):
+        prepared = post_json(
+            board_url, {'op': 'prepare_handoff', 'companyId': company}, headers
+        )
+        if prepared.get('blocked'):
+            result['errors'] += 1
+            continue
+        task = prepared.get('task')
+        if not task:
+            break
+        finish = {'op': 'finish_handoff', 'companyId': company, 'doc_id': task['doc_id']}
+        try:
+            if run is None:
+                request = urllib.request.Request(
+                    base + '/api/heartbeat-runs/' + quote(run_id, safe=''), headers=headers
+                )
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    run = json.load(response)
+            if (run.get('id') != run_id or run.get('companyId') != company
+                    or run.get('responsibleUserId') != task['ownerUserId']):
+                finish['error'] = 'owner_mismatch'
+                post_json(board_url, finish, headers)
+                result['errors'] += 1
+                break
+            issue = post_json(issue_url, task['issue'], headers)
+            stages = (issue.get('executionPolicy') or {}).get('stages') or []
+            reviewer = task['issue']['executionPolicy']['stages'][0]['participants'][0]
+            review_set = any(
+                stage.get('type') == 'review' and any(
+                    entry.get('agentId') == reviewer['agentId']
+                    for entry in stage.get('participants', [])
+                )
+                for stage in stages
+            )
+            if issue.get('status') == 'backlog':
+                finish['error'] = 'existing_backlog'
+            elif (issue.get('id') and issue.get('identifier')
+                  and issue.get('visibility') == 'private'
+                  and issue.get('responsibleUserId') == task['ownerUserId']
+                  and review_set):
+                finish['issue'] = {'id': issue['id'], 'identifier': issue['identifier']}
+            else:
+                finish['error'] = 'creation_failed'
+        except (OSError, ValueError, AttributeError):
+            finish['error'] = 'creation_failed'
+        linked = post_json(board_url, finish, headers)
+        result['dispatched' if linked else 'errors'] += 1
+    return result
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['list', 'upsert', 'report'])
+    parser.add_argument('command', choices=['list', 'upsert', 'report', 'dispatch'])
     parser.add_argument('--payload', type=Path)
     args = parser.parse_args()
     base = os.environ.get('PAPERCLIP_API_URL', '').rstrip('/')
@@ -27,9 +97,16 @@ def main():
     run_id = os.environ.get('PAPERCLIP_RUN_ID')
     if run_id:
         headers['X-Paperclip-Run-Id'] = run_id
+    if args.command == 'dispatch':
+        try:
+            result = dispatch(base, url, company, headers)
+        except (OSError, ValueError, AttributeError):
+            print('Die automatische Übergabe konnte nicht abgeschlossen werden.', file=sys.stderr)
+            return 1
+        print(json.dumps(result))
+        return int(result['errors'] > 0)
     body = None
     if args.command == 'list':
-        from urllib.parse import urlencode
         url += '?' + urlencode({'companyId': company})
     else:
         if not args.payload:

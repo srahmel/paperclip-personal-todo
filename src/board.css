@@ -605,6 +605,21 @@ p {
   flex: 1;
   min-width: 160px;
 }
+.setup fieldset {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.setup fieldset label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
 dialog {
   color: var(--text);
   background: var(--bg);

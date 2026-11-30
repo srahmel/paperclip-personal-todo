@@ -1,4 +1,28 @@
 export const german: Record<string, string> = {
+  "Automatic handoff": "Automatische Übergabe",
+  Reviewer: "Prüfender Agent",
+  "Select reviewer": "Prüfenden Agenten wählen",
+  Finance: "Finanzen",
+  Sales: "Vertrieb",
+  "Customer service": "Kundenservice",
+  "Save handoff settings": "Übergabe-Einstellungen speichern",
+  "Enable automatic handoff": "Automatische Übergabe aktivieren",
+  "Pause automatic handoff": "Automatische Übergabe pausieren",
+  "New Outlook tasks marked for an internal draft or research are started after import.":
+    "Neue Outlook-Aufgaben für interne Entwürfe oder Recherchen starten nach dem Import.",
+  "Handoff needs attention": "Übergabe prüfen",
+  "Awaiting handoff": "Wartet auf Übergabe",
+  "An assignee or reviewer is unavailable.":
+    "Ein zuständiger oder prüfender Agent ist nicht verfügbar.",
+  "A matching task is already in the backlog.":
+    "Eine passende Aufgabe liegt bereits im Backlog.",
+  "The run and task board have different owners.":
+    "Der Lauf und das Aufgaben-Board haben unterschiedliche Verantwortliche.",
+  "Paperclip could not confirm the handoff.":
+    "Paperclip konnte die Übergabe nicht bestätigen.",
+  "Set up an import agent first.": "Richte zuerst einen Import-Agenten ein.",
+  "Choose available assignees and a separate reviewer.":
+    "Wähle verfügbare zuständige Agenten und einen separaten Agenten für die Prüfung.",
   "Task board": "Aufgaben-Board",
   "Personal Task Board": "Personal Task Board",
   "My tasks": "Meine Aufgaben",

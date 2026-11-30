@@ -78,6 +78,12 @@ beforeAll(async () => {
       "utf8",
     ),
   );
+  await db.exec(
+    await readFile(
+      new URL("../migrations/002_automatic_handoff.sql", import.meta.url),
+      "utf8",
+    ),
+  );
 }, 30000);
 beforeEach(async () => {
   await db.exec(`TRUNCATE ${ns}.tasks,${ns}.boards,${ns}.source_state`);
@@ -87,6 +93,100 @@ afterAll(async () => {
   await db.close();
 });
 describe("persistent personal tasks", () => {
+  it("hands off only new eligible entries, retries with the same key and links the result", async () => {
+    await service.command(scope, { op: "configure", agentId: "agent-a" });
+    const eligible = {
+      ...input.tasks[0],
+      category: "direct",
+      area: "finance",
+      paperclipWork: "draft",
+      hr: false,
+    };
+    const { hr: _personalFlag, ...unknown } = eligible;
+    await service.ingest(scope, { provider: "outlook", tasks: [eligible] });
+    const handoff = (runId: string, body: Record<string, unknown>) =>
+      service.api({
+        companyId: scope.companyId,
+        routeKey: "command",
+        actor: {
+          actorType: "agent",
+          agentId: "agent-a",
+          actorId: "agent-a",
+          runId,
+        },
+        body,
+      } as PluginApiRequestInput);
+    await expect(handoff("run-a", { op: "prepare_handoff" })).resolves.toEqual({
+      task: null,
+    });
+    await service.command(scope, {
+      op: "configure_handoff",
+      enabled: true,
+      reviewerAgentId: "reviewer",
+      assignees: { finance: "finance" },
+    });
+    await service.ingest(scope, {
+      provider: "outlook",
+      tasks: [
+        eligible,
+        { ...eligible, taskKey: "private", sourceKey: "private", hr: true },
+        { ...unknown, taskKey: "unknown", sourceKey: "unknown" },
+        {
+          ...eligible,
+          taskKey: "partial",
+          sourceKey: "partial",
+          category: "partial",
+        },
+        {
+          ...eligible,
+          taskKey: "new-business-case",
+          sourceKey: "new-business-case",
+        },
+      ],
+    });
+    const prepared = (await handoff("run-b", { op: "prepare_handoff" })) as {
+      task: { doc_id: string; issue: { idempotencyKey: string } };
+    };
+    expect(prepared.task.issue).toMatchObject({
+      visibility: "private",
+      status: "todo",
+      assigneeAgentId: "finance",
+      executionPolicy: {
+        stages: [{ type: "review", participants: [{ agentId: "reviewer" }] }],
+      },
+    });
+    await expect(handoff("run-c", { op: "prepare_handoff" })).resolves.toEqual({
+      task: null,
+    });
+    await handoff("run-b", {
+      op: "finish_handoff",
+      doc_id: prepared.task.doc_id,
+      error: "creation_failed",
+    });
+    await expect(
+      handoff("run-c", { op: "prepare_handoff" }),
+    ).resolves.toMatchObject(prepared);
+    const issue = {
+      id: "ba4b3ffc-557e-449d-b65c-e94b37617a44",
+      identifier: "EXAMPLE-17",
+    };
+    await expect(
+      handoff("run-c", {
+        op: "finish_handoff",
+        doc_id: prepared.task.doc_id,
+        issue,
+      }),
+    ).resolves.toEqual(issue);
+    await expect(handoff("run-d", { op: "prepare_handoff" })).resolves.toEqual({
+      task: null,
+    });
+    const items = await service.tasks(scope);
+    expect(items.filter((item) => item.handoff)).toHaveLength(1);
+    expect(
+      items.find((item) => item.doc_id === prepared.task.doc_id)
+        ?.paperclipIssue,
+    ).toEqual(issue);
+  });
   it("retains the first Paperclip link for an entry across retries, edits and imports", async () => {
     await service.ingest(scope, input);
     const [task] = await service.tasks(scope);

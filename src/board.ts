@@ -1,9 +1,11 @@
 import { createI18n } from "./i18n.js";
 import {
   AREAS,
+  HANDOFF_TEAMS,
   localDay,
   paperclipIssue,
   type PaperclipIssue,
+  type HandoffSettings,
   type Task,
   type SourceState,
   type Source,
@@ -42,6 +44,7 @@ type Snapshot = {
   lastReport: string | null;
   allSourcesOk: boolean;
   collectorAgentId: string | null;
+  handoffSettings?: HandoffSettings | null;
   routine: { status: string; id: string } | null;
   agents: {
     id: string;
@@ -743,6 +746,77 @@ function renderSources() {
     run,
     schedule,
   );
+  if (!data.collectorAgentId) return;
+  const handoff = el("fieldset");
+  handoff.append(el("legend", tr("Automatic handoff")));
+  const available = data.agents.filter(
+    (a) => !["paused", "error"].includes(a.status) && a.canAssignTasks,
+  );
+  const reviewer = el("select");
+  reviewer.setAttribute("aria-label", tr("Reviewer"));
+  reviewer.add(new Option(tr("Select reviewer"), ""));
+  for (const a of available.filter((a) => a.id !== data.collectorAgentId))
+    reviewer.add(new Option(a.name, a.id));
+  reviewer.value = data.handoffSettings?.reviewerAgentId ?? "";
+  const teamLabels = {
+    finance: "Finance",
+    sales: "Sales",
+    customerService: "Customer service",
+  };
+  const assignments = HANDOFF_TEAMS.map((team) => {
+    const label = el("label", tr(teamLabels[team]));
+    const select = el("select");
+    select.add(new Option(tr("Import agent"), ""));
+    for (const a of available) select.add(new Option(a.name, a.id));
+    select.value = data.handoffSettings?.assignees[team] ?? "";
+    label.append(select);
+    return { team, label, select };
+  });
+  const saveHandoff = button(
+    tr(
+      data.handoffSettings?.enabled
+        ? "Save handoff settings"
+        : "Enable automatic handoff",
+    ),
+    () => {
+      void action({
+        op: "configure_handoff",
+        enabled: true,
+        reviewerAgentId: reviewer.value,
+        assignees: Object.fromEntries(
+          assignments.map(({ team, select }) => [team, select.value]),
+        ),
+      });
+    },
+  );
+  const updateAvailability = () => {
+    saveHandoff.disabled =
+      !reviewer.value ||
+      assignments.some(({ select }) => select.value === reviewer.value);
+  };
+  reviewer.onchange = updateAvailability;
+  for (const { select } of assignments) select.onchange = updateAvailability;
+  updateAvailability();
+  const reviewLabel = el("label", tr("Reviewer"));
+  reviewLabel.append(reviewer);
+  handoff.append(
+    el(
+      "p",
+      tr(
+        "New Outlook tasks marked for an internal draft or research are started after import.",
+      ),
+    ),
+    reviewLabel,
+    ...assignments.map(({ label }) => label),
+    saveHandoff,
+  );
+  if (data.handoffSettings?.enabled)
+    handoff.append(
+      button(tr("Pause automatic handoff"), () => {
+        void action({ op: "configure_handoff", enabled: false });
+      }),
+    );
+  setup.append(handoff);
 }
 function sourceLink(s: Source) {
   const row = el("div");
@@ -923,6 +997,18 @@ function renderList() {
       if (t.autoDone)
         badges.append(el("span", tr("Automatically completed"), "badge"));
       if (t.hr) badges.append(el("span", tr("Personnel"), "badge"));
+      if (t.handoff && !t.paperclipIssue && t.status === "open")
+        badges.append(
+          el(
+            "span",
+            tr(
+              t.handoff.error || t.handoff.attempts >= 3
+                ? "Handoff needs attention"
+                : "Awaiting handoff",
+            ),
+            "badge",
+          ),
+        );
       badges.append(
         el(
           "span",
@@ -958,6 +1044,20 @@ function renderList() {
           [tr("How the assistant can help"), t.help],
           [tr("Required input / Context"), t.needs],
           [tr("Your note"), t.note],
+          [
+            tr("Automatic handoff"),
+            t.paperclipIssue
+              ? ""
+              : t.handoff?.error === "review_unavailable"
+                ? tr("An assignee or reviewer is unavailable.")
+                : t.handoff?.error === "existing_backlog"
+                  ? tr("A matching task is already in the backlog.")
+                  : t.handoff?.error === "owner_mismatch"
+                    ? tr("The run and task board have different owners.")
+                    : t.handoff?.error === "creation_failed"
+                      ? tr("Paperclip could not confirm the handoff.")
+                      : "",
+          ],
         ])
           if (value) dl.append(el("dt", label), el("dd", value));
         dl.append(el("dt", tr("Sources")));
@@ -977,7 +1077,11 @@ function renderList() {
           link.target = "_top";
           link.dataset.paperclipIssue = issue.id;
           actions.append(link);
-        } else if (issuesPath && data.supportsPaperclipTaskCreation) {
+        } else if (
+          issuesPath &&
+          data.supportsPaperclipTaskCreation &&
+          (!data.handoffSettings?.enabled || !t.handoff || t.handoff.error)
+        ) {
           actions.append(
             button(tr("Create Paperclip task"), () => openPaperclipTask(t)),
           );

@@ -61,6 +61,18 @@ export type Task = {
   hintAt?: string;
   completionEvidence?: string;
   paperclipIssue?: PaperclipIssue;
+  handoff?: {
+    attempts: number;
+    team?: HandoffTeam;
+    firstAttemptAt?: string;
+    lastAttemptAt?: string;
+    lastRunId?: string;
+    error?:
+      | "creation_failed"
+      | "review_unavailable"
+      | "existing_backlog"
+      | "owner_mismatch";
+  };
 };
 export type Candidate = Partial<Task> & {
   title: string;
@@ -69,6 +81,16 @@ export type Candidate = Partial<Task> & {
   taskKey: string;
   existingId?: string;
   completionEvidence?: string;
+  paperclipWork?: "draft" | "research";
+  paperclipTeam?: HandoffTeam;
+};
+
+export const HANDOFF_TEAMS = ["finance", "sales", "customerService"] as const;
+type HandoffTeam = (typeof HANDOFF_TEAMS)[number];
+export type HandoffSettings = {
+  enabled: boolean;
+  assignees: Partial<Record<HandoffTeam, string>>;
+  reviewerAgentId: string;
 };
 export type SourceState = {
   provider: Provider;
@@ -252,6 +274,10 @@ export function candidate(value: unknown): Candidate {
   if (v.existingId) c.existingId = text(v.existingId, 100);
   if (v.completionEvidence)
     c.completionEvidence = text(v.completionEvidence, 4000);
+  if (v.paperclipWork === "draft" || v.paperclipWork === "research")
+    c.paperclipWork = v.paperclipWork;
+  if (HANDOFF_TEAMS.some((team) => team === v.paperclipTeam))
+    c.paperclipTeam = v.paperclipTeam as HandoffTeam;
   return c;
 }
 export function mergeTask(old: Task, c: Candidate, now: string): Task {

@@ -5,7 +5,8 @@ export const collectorInstructions =
   IMPORT_PROMPT +
   "\nFalls der CLI-Adapter die Plugin-Werkzeuge nicht direkt anbietet, verwende stattdessen den mitgelieferten HTTP-Helper: " +
   fileURLToPath(new URL("../scripts/import_tasks.py", import.meta.url)) +
-  ". Führe ihn mit python aus. Zuerst list, dann upsert --payload <UTF-8-JSON-Datei> mit provider/tasks und abschließend report --payload <UTF-8-JSON-Datei> mit provider/status/message/coverageFrom/coverageTo/count. Der Helper verwendet ausschließlich die vorhandenen PAPERCLIP_API_URL, PAPERCLIP_COMPANY_ID, PAPERCLIP_API_KEY und PAPERCLIP_RUN_ID aus deinem Lauf. Schlüssel nie ausgeben oder in Dateien/Argumente kopieren. Kein neuer Zugang ist nötig. Er meldet technische Unerreichbarkeit ausdrücklich; einen fehlgeschlagenen Schreibzugriff nicht als gespeichert ausgeben.";
+  ". Führe ihn mit python aus. Zuerst list, dann upsert --payload <UTF-8-JSON-Datei> mit provider/tasks und abschließend report --payload <UTF-8-JSON-Datei> mit provider/status/message/coverageFrom/coverageTo/count. Der Helper verwendet ausschließlich die vorhandenen PAPERCLIP_API_URL, PAPERCLIP_COMPANY_ID, PAPERCLIP_API_KEY und PAPERCLIP_RUN_ID aus deinem Lauf. Schlüssel nie ausgeben oder in Dateien/Argumente kopieren. Kein neuer Zugang ist nötig. Er meldet technische Unerreichbarkeit ausdrücklich; einen fehlgeschlagenen Schreibzugriff nicht als gespeichert ausgeben." +
+  "\nFühre nach den Quellenberichten einmal python mit demselben Helper und dem Befehl dispatch aus, auch wenn die Plugin-Werkzeuge für den Import verfügbar waren. Der Helper übergibt nur im Board freigegebene Aufgaben. Erwähne die Anzahl der Übergaben und etwaige Fehler im Abschlussbericht. Lege diese Paperclip-Aufgaben nicht selbst an.";
 export const PLUGIN_ID = "srahmel.personal-todo";
 export const tools = [
   {
@@ -59,6 +60,8 @@ export const tools = [
               help: { type: "string" },
               needs: { type: "string" },
               hr: { type: "boolean" },
+              paperclipWork: { enum: ["draft", "research"] },
+              paperclipTeam: { enum: ["finance", "sales", "customerService"] },
               completionEvidence: { type: "string" },
               source: {
                 type: "object",
@@ -103,7 +106,7 @@ export const tools = [
 const manifest: PaperclipPluginManifestV1 = {
   id: PLUGIN_ID,
   apiVersion: 1,
-  version: "0.1.1",
+  version: "0.1.2",
   displayName: "Personal Task Board",
   description:
     "Personal tasks from Outlook, Teams, and Fyxer with sources, due dates, and manual editing.",

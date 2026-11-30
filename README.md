@@ -57,6 +57,14 @@ Optional access profiles for **Softeria Microsoft 365 MCP** and **Microsoft Play
 
 Expand a board entry and choose **Create Paperclip task** to review an editable draft with the entry's title, priority, due date, and notes. Choose a Paperclip agent, a team member, yourself, or **Unassigned**. The organization's root agent (chief of staff) is preselected when available. The new task goes into the Paperclip backlog as a private task. The board keeps the personal entry and shows a link to the Paperclip task.
 
+### Automatic handoff
+
+In the source panel, select a reviewer and optionally assign agents for finance, sales, and customer service. Enable automatic handoff to queue newly imported Outlook entries explicitly identified as business work that an agent can complete as an internal draft or read-only research. Existing entries and manually entered tasks keep their current workflow. The import agent takes work without a configured team and remains the contact for blockers.
+
+The collector's routine executes `scripts/import_tasks.py dispatch` after its source reports. Existing customized routines retain their descriptions and need the handoff instructions added explicitly, including the import fields `paperclipWork` and `paperclipTeam`. The run must have the same responsible user as the personal board. A run with a different responsible user records a blocker before sending task data to the issue creation endpoint. For acceptance, start an owner-attributed manual run from the routine's Paperclip page. If the scheduled importer has a different responsible user, keep its import schedule and schedule a separate dispatch routine under the board owner's account, assigned to the configured collector.
+
+The helper creates a private, assigned `todo` issue with the selected Paperclip review stage. The specialist records the result on the issue, and the reviewer can ask for changes. The link in the board opens the issue and its result. Repeated requests use the same creation key. Each run processes up to five entries, and unconfirmed creation is retried on later runs within the host's idempotency window. Entries that still need attention surface their handoff status in the board.
+
 - Each task is a separate JSON document in the `tasks` PostgreSQL table within the host-isolated plugin schema.
 - All queries are scoped to the organization and authenticated user. An explicitly selected collector can read and import into its bound board only.
 - Manually changed fields are protected from import overwrites. Notes are never replaced by source content. Completed tasks are not automatically reopened.
