@@ -106,7 +106,7 @@ export const tools = [
 const manifest: PaperclipPluginManifestV1 = {
   id: PLUGIN_ID,
   apiVersion: 1,
-  version: "0.1.2",
+  version: "0.1.3",
   displayName: "Personal Task Board",
   description:
     "Personal tasks from Outlook, Teams, and Fyxer with sources, due dates, and manual editing.",
