@@ -1,6 +1,7 @@
 import { useHostContext, useHostNavigation } from "@paperclipai/plugin-sdk/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createI18n, resolveLocale } from "../i18n.js";
+import { useCoordinatorSidebarLink } from "./coordinator-sidebar-link.js";
 import boardHtml from "../../dist/ui/board.html";
 function useHostLocale() {
   const [locale, setLocale] = useState(() =>
@@ -99,6 +100,14 @@ export function BoardPage() {
     />
   );
 }
+const coordinatorLabel = (language: string) => createI18n(language).t("My tasks");
+
+export function CoordinatorBoardLink() {
+  useCoordinatorSidebarLink("/personal-todo", coordinatorLabel, "M9 6h12M9 12h12M9 18h12M3 5l1 1 2-2M3 11l1 1 2-2M3 17l1 1 2-2");
+  return null;
+}
+
+
 export function BoardSidebar() {
   const navigation = useHostNavigation();
   const locale = useHostLocale();

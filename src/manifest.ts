@@ -106,7 +106,7 @@ export const tools = [
 const manifest: PaperclipPluginManifestV1 = {
   id: PLUGIN_ID,
   apiVersion: 1,
-  version: "0.1.3",
+  version: "0.1.4",
   displayName: "Personal Task Board",
   description:
     "Personal tasks from Outlook, Teams, and Fyxer with sources, due dates, and manual editing.",
@@ -119,6 +119,7 @@ const manifest: PaperclipPluginManifestV1 = {
     "api.routes.register",
     "ui.page.register",
     "ui.sidebar.register",
+    "ui.action.register",
     "agent.tools.register",
     "agents.read",
     "routines.managed",
@@ -181,6 +182,12 @@ const manifest: PaperclipPluginManifestV1 = {
         id: "board-link",
         displayName: "My tasks",
         exportName: "BoardSidebar",
+      },
+      {
+        type: "appShellOverlay",
+        id: "coordinator-board-link",
+        displayName: "My tasks",
+        exportName: "CoordinatorBoardLink",
       },
     ],
   },
