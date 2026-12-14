@@ -116,23 +116,19 @@ describe("persistent personal tasks", () => {
       owner: "Example",
     });
     await add("Completed test fixture", { status: "done" });
-    await expect(
-      service.command(scope, { op: "prepare_ai_work", allReady: true }),
-    ).resolves.toMatchObject({
+    const bulk = (await service.command(scope, {
+      op: "prepare_ai_work",
+      allReady: true,
+    })) as { tasks: { issue: unknown }[] };
+    expect(bulk).toMatchObject({
       tasks: [
         {
           doc_id: ready.doc_id,
-          issue: {
-            assigneeAgentId: "chief",
-            executionPolicy: {
-              stages: [
-                { type: "review", participants: [{ agentId: "review" }] },
-              ],
-            },
-          },
+          issue: { assigneeAgentId: "chief" },
         },
       ],
     });
+    expect(bulk.tasks[0]?.issue).not.toHaveProperty("executionPolicy");
     await expect(
       service.command(scope, { op: "prepare_ai_work", doc_id: partial.doc_id }),
     ).resolves.toMatchObject({ tasks: [{ doc_id: partial.doc_id }] });

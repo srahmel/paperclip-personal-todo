@@ -59,7 +59,7 @@ Expand a board entry and choose **Create Paperclip task** to review an editable 
 
 ### Work on tasks with AI
 
-Select **Do with AI** on an open personal task, or **Do all ready tasks with AI** to submit every open personal task marked **Ready to do**, regardless of area and search filters. Existing links and personnel tasks are excluded. The board sends each task as private assigned work to the organization lead or configured collector. The review agent from the handoff settings, or an available QA agent, reviews the result when available. The same issue creation key is used for retries.
+Select **Do with AI** on an open personal task, or **Do all ready tasks with AI** to submit every open personal task marked **Ready to do**, regardless of area and search filters. Existing links and personnel tasks are excluded. The board sends each task as private assigned work to the organization lead or configured collector. The agent follows any review required by the task or project. The same issue creation key is used for retries.
 
 The agent completes authorized internal work and records the result and evidence. Open the linked issue to follow work or review. Where an existing approval applies, it prepares the permitted steps and records the action still needed. The board checks linked outcomes when open or reopened. It completes the original card when Paperclip has closed the issue with a completion document and the task input still matches the assignment. Manually changed statuses carry through.
 

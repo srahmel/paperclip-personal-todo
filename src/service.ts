@@ -20,7 +20,12 @@ import {
   type SourceState,
   type Task,
 } from "./model.js";
-import { aiWorkDescription, canStartAiWork, readAiResult } from "./ai-work.js";
+import {
+  aiWorkDescription,
+  aiWorkInput,
+  canStartAiWork,
+  readAiResult,
+} from "./ai-work.js";
 type Scope = { companyId: string; userId: string };
 type Board = {
   company_id: string;
@@ -42,8 +47,9 @@ const eligibleForHandoff = (task: Task) =>
   task.hr === false &&
   task.source.provider === "outlook" &&
   !task.paperclipIssue;
-const aiWorkFingerprint = (task: Task) =>
-  createHash("sha256").update(aiWorkDescription(task)).digest("hex");
+const fingerprint = (input: string) =>
+  createHash("sha256").update(input).digest("hex");
+const aiWorkFingerprint = (task: Task) => fingerprint(aiWorkInput(task));
 
 export function createService(ctx: PluginContext) {
   const ns = ctx.db.namespace;
@@ -365,11 +371,6 @@ export function createService(ctx: PluginContext) {
       agents.find((agent) => agent.id === binding?.collector_agent_id);
     if (!assignee)
       throw new BoardError(409, "No available agent can take these tasks.");
-    const reviewers = agents.filter((agent) => agent.id !== assignee.id);
-    const reviewer =
-      reviewers.find(
-        (agent) => agent.id === binding?.handoff_settings?.reviewerAgentId,
-      ) ?? reviewers.find((agent) => agent.role === "qa");
     return {
       tasks: items.map((task) => ({
         doc_id: task.doc_id,
@@ -379,16 +380,6 @@ export function createService(ctx: PluginContext) {
           description: aiWorkDescription(task),
           priority: (["high", "medium", "low"] as const)[task.prio - 1],
           assigneeAgentId: assignee.id,
-          ...(reviewer && {
-            executionPolicy: {
-              stages: [
-                {
-                  type: "review",
-                  participants: [{ type: "agent", agentId: reviewer.id }],
-                },
-              ],
-            },
-          }),
         },
       })),
     };
@@ -689,7 +680,9 @@ export function createService(ctx: PluginContext) {
             task.kind !== "mine" ||
             task.hr ||
             task.status !== "open" ||
-            task.aiWork.fingerprint !== aiWorkFingerprint(task)
+            // Version 0.1.5 included the dispatch instructions in the hash.
+            (task.aiWork.fingerprint !== aiWorkFingerprint(task) &&
+              task.aiWork.fingerprint !== fingerprint(aiWorkDescription(task)))
           )
             continue;
           const result = readAiResult(entry.body);
