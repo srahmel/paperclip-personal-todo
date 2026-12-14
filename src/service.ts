@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   PluginContext,
   PluginApiRequestInput,
@@ -20,6 +20,7 @@ import {
   type SourceState,
   type Task,
 } from "./model.js";
+import { aiWorkDescription, canStartAiWork, readAiResult } from "./ai-work.js";
 type Scope = { companyId: string; userId: string };
 type Board = {
   company_id: string;
@@ -41,6 +42,8 @@ const eligibleForHandoff = (task: Task) =>
   task.hr === false &&
   task.source.provider === "outlook" &&
   !task.paperclipIssue;
+const aiWorkFingerprint = (task: Task) =>
+  createHash("sha256").update(aiWorkDescription(task)).digest("hex");
 
 export function createService(ctx: PluginContext) {
   const ns = ctx.db.namespace;
@@ -334,6 +337,62 @@ export function createService(ctx: PluginContext) {
       agent.orgChainHealth?.status !== "invalid_org_chain"
     );
   }
+  async function prepareAiWork(s: Scope, docId: string | null) {
+    const items = (await tasks(s))
+      .filter(
+        (task) =>
+          canStartAiWork(task) &&
+          (docId === null ? task.category === "direct" : task.doc_id === docId),
+      )
+      .sort(
+        (a, b) =>
+          a.prio - b.prio ||
+          (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
+          a.createdAt.localeCompare(b.createdAt),
+      );
+    if (!items.length) return { tasks: [] };
+    const [binding, allAgents] = await Promise.all([
+      board(s),
+      ctx.agents.list({ companyId: s.companyId, limit: 100 }),
+    ]);
+    const agents = allAgents.filter(
+      (agent) =>
+        !unavailableAgentStatuses.includes(agent.status) &&
+        agent.orgChainHealth?.status !== "invalid_org_chain",
+    );
+    const assignee =
+      agents.find((agent) => agent.role === "ceo" && !agent.reportsTo) ??
+      agents.find((agent) => agent.id === binding?.collector_agent_id);
+    if (!assignee)
+      throw new BoardError(409, "No available agent can take these tasks.");
+    const reviewers = agents.filter((agent) => agent.id !== assignee.id);
+    const reviewer =
+      reviewers.find(
+        (agent) => agent.id === binding?.handoff_settings?.reviewerAgentId,
+      ) ?? reviewers.find((agent) => agent.role === "qa");
+    return {
+      tasks: items.map((task) => ({
+        doc_id: task.doc_id,
+        fingerprint: aiWorkFingerprint(task),
+        issue: {
+          title: task.title,
+          description: aiWorkDescription(task),
+          priority: (["high", "medium", "low"] as const)[task.prio - 1],
+          assigneeAgentId: assignee.id,
+          ...(reviewer && {
+            executionPolicy: {
+              stages: [
+                {
+                  type: "review",
+                  participants: [{ type: "agent", agentId: reviewer.id }],
+                },
+              ],
+            },
+          }),
+        },
+      })),
+    };
+  }
   async function prepareHandoff(s: Scope, runId: string) {
     return serial(s, async () => {
       const b = await board(s);
@@ -576,21 +635,89 @@ export function createService(ctx: PluginContext) {
         await audit(s, "Persönliche Aufgabe bearbeitet");
         return t;
       });
-    if (op === "link_paperclip_issue")
+    if (op === "prepare_ai_work") {
+      const docId = v.allReady === true ? null : text(v.doc_id, 100);
+      return prepareAiWork(s, docId);
+    }
+    if (op === "link_paperclip_issue" || op === "link_ai_work")
       return serial(s, async () => {
         const old = (await tasks(s)).find((t) => t.doc_id === v.doc_id);
         if (!old) throw new BoardError(404, "Task not found.");
         if (old.paperclipIssue) return old.paperclipIssue;
         const issue = paperclipIssue(v.issue);
         if (!issue) throw new BoardError(400, "Invalid data.");
+        const aiWork =
+          op === "link_ai_work"
+            ? { fingerprint: text(v.fingerprint, 64) }
+            : null;
+        if (aiWork && !/^[a-f\d]{64}$/.test(aiWork.fingerprint))
+          throw new BoardError(400, "Invalid data.");
         await save(
           s,
-          { ...old, paperclipIssue: issue, revision: old.revision + 1 },
+          {
+            ...old,
+            paperclipIssue: issue,
+            ...(aiWork && { aiWork }),
+            revision: old.revision + 1,
+          },
           old.revision,
         );
         changed(s);
         return issue;
       });
+    if (op === "complete_ai_work") {
+      if (!Array.isArray(v.results) || v.results.length > 50)
+        throw new BoardError(400, "Invalid data.");
+      const results = new Map(
+        v.results.map((value) => {
+          const entry = object(value);
+          return [text(entry.doc_id, 100), entry] as const;
+        }),
+      );
+      return serial(s, async () => {
+        const now = new Date().toISOString();
+        let completed = 0;
+        for (const task of await tasks(s)) {
+          const entry = results.get(task.doc_id);
+          const issue = task.paperclipIssue;
+          if (
+            !entry ||
+            !issue ||
+            entry.issueId !== issue.id ||
+            !task.aiWork ||
+            task.aiWork.finished ||
+            task.kind !== "mine" ||
+            task.hr ||
+            task.status !== "open" ||
+            task.aiWork.fingerprint !== aiWorkFingerprint(task)
+          )
+            continue;
+          const result = readAiResult(entry.body);
+          if (!result?.completed) continue;
+          await save(
+            s,
+            {
+              ...task,
+              status: "done",
+              autoDone: true,
+              doneAt: now,
+              updatedAt: now,
+              completionEvidence: issue.identifier,
+              aiWork: {
+                ...task.aiWork,
+                finished: true,
+                result: result.summary,
+              },
+              revision: task.revision + 1,
+            },
+            task.revision,
+          );
+          completed++;
+        }
+        if (completed) changed(s);
+        return { completed };
+      });
+    }
     if (op === "ingest") return ingest(s, v);
     if (op === "report") return report(s, v);
     if (op === "configure_handoff")

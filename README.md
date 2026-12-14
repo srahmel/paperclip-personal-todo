@@ -57,6 +57,12 @@ Optional access profiles for **Softeria Microsoft 365 MCP** and **Microsoft Play
 
 Expand a board entry and choose **Create Paperclip task** to review an editable draft with the entry's title, priority, due date, and notes. Choose a Paperclip agent, a team member, yourself, or **Unassigned**. The organization's root agent (chief of staff) is preselected when available. The new task goes into the Paperclip backlog as a private task. The board keeps the personal entry and shows a link to the Paperclip task.
 
+### Work on tasks with AI
+
+Select **Do with AI** on an open personal task, or **Do all ready tasks with AI** to submit every open personal task marked **Ready to do**, regardless of area and search filters. Existing links and personnel tasks are excluded. The board sends each task as private assigned work to the organization lead or configured collector. The review agent from the handoff settings, or an available QA agent, reviews the result when available. The same issue creation key is used for retries.
+
+The agent completes authorized internal work and records the result and evidence. Open the linked issue to follow work or review. Where an existing approval applies, it prepares the permitted steps and records the action still needed. The board checks linked outcomes when open or reopened. It completes the original card when Paperclip has closed the issue with a completion document and the task input still matches the assignment. Manually changed statuses carry through.
+
 ### Automatic handoff
 
 In the source panel, select a reviewer and optionally assign agents for finance, sales, and customer service. Enable automatic handoff to queue newly imported Outlook entries explicitly identified as business work that an agent can complete as an internal draft or read-only research. Existing entries and manually entered tasks keep their current workflow. The import agent takes work without a configured team and remains the contact for blockers.
@@ -129,6 +135,8 @@ pnpm build
 pnpm dev
 pnpm preview
 ```
+
+Use `pnpm build --preview` followed by `pnpm preview --preview-build` to test against synthetic data while keeping the installed build in `dist` available.
 
 `tests/service.spec.ts` checks real SQL against PGlite: deduplication, revision conflicts, user/organization boundaries, collector access, completion evidence, and independent source status. `tests/i18n.spec.ts` checks locale resolution, translation placeholders, accessible labels, and source-content preservation. `scripts/preview.ts` serves synthetic data only on port 3318 (override with `PERSONAL_TODO_PREVIEW_PORT`), without connecting to production sources or Paperclip databases.
 

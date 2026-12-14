@@ -61,6 +61,7 @@ export type Task = {
   hintAt?: string;
   completionEvidence?: string;
   paperclipIssue?: PaperclipIssue;
+  aiWork?: { fingerprint: string; finished?: boolean; result?: string };
   handoff?: {
     attempts: number;
     team?: HandoffTeam;
@@ -257,6 +258,8 @@ export function editTask(old: Task, value: unknown, now: string): Task {
   if ("status" in p) {
     next.autoDone = false;
     next.doneAt = p.status === "done" ? now : null;
+    if (next.aiWork && old.status !== next.status)
+      next.aiWork = { ...next.aiWork, finished: true };
   }
   return next;
 }

@@ -1,5 +1,11 @@
 import { createI18n } from "./i18n.js";
 import {
+  AI_RESULT_KEY,
+  AI_WORK_INSTRUCTION,
+  canStartAiWork,
+} from "./ai-work.js";
+import { readAiUpdates, type AiUpdate } from "./ai-board.js";
+import {
   AREAS,
   HANDOFF_TEAMS,
   localDay,
@@ -11,6 +17,7 @@ import {
   type Source,
 } from "./model.js";
 const PLUGIN = "srahmel.personal-todo";
+const aiUpdates = new Map<string, AiUpdate>();
 const companyId =
   document.querySelector<HTMLElement>("#app")?.dataset.companyId ??
   new URLSearchParams(location.search).get("companyId");
@@ -77,6 +84,8 @@ let kind = "mine",
   search = "",
   editing: Task | null = null,
   busy = false;
+let aiStarting = false;
+let aiPolling = false;
 const expanded = new Set<string>();
 try {
   const v = JSON.parse(
@@ -157,6 +166,7 @@ async function api(body?: Record<string, unknown>) {
 async function createPaperclipIssue(
   taskId: string,
   draft: Record<string, unknown>,
+  status: "backlog" | "todo" = "backlog",
 ) {
   const response = await fetch(`${companyApi}/issues`, {
     method: "POST",
@@ -165,10 +175,11 @@ async function createPaperclipIssue(
     body: JSON.stringify({
       ...draft,
       visibility: "private",
-      status: "backlog",
+      status,
       idempotencyKey: `${PLUGIN}:${data.ownerUserId}:${taskId}`,
-      allowDuplicate: true,
+      allowDuplicate: status === "backlog",
     }),
+    signal: AbortSignal.timeout(30000),
   });
   const value = await response.json().catch(() => null);
   if (!response.ok && typeof value?.error === "string")
@@ -178,7 +189,99 @@ async function createPaperclipIssue(
     throw new Error(
       tr("Paperclip could not confirm task creation. Try again."),
     );
-  return issue;
+  return { issue, value };
+}
+function notice(text: string) {
+  const n = document.querySelector<HTMLElement>("#notice")!;
+  n.textContent = text;
+  n.hidden = !text;
+}
+
+type AiRequest = {
+  doc_id: string;
+  fingerprint: string;
+  issue: Record<string, unknown>;
+};
+
+async function startAiWork(selection: { doc_id: string } | { allReady: true }) {
+  if (aiStarting) return;
+  aiStarting = true;
+  clearError();
+  renderList();
+  const failures: string[] = [];
+  let started = 0;
+  let linked = 0;
+  try {
+    const { tasks }: { tasks: AiRequest[] } = await api({
+      op: "prepare_ai_work",
+      ...selection,
+    });
+    if (!tasks.length) {
+      notice(tr("No eligible tasks to start."));
+      return;
+    }
+    for (const [index, task] of tasks.entries()) {
+      notice(
+        tr("Starting task {current} of {total}…", {
+          current: index + 1,
+          total: tasks.length,
+        }),
+      );
+      try {
+        const { issue, value } = await createPaperclipIssue(
+          task.doc_id,
+          task.issue,
+          "todo",
+        );
+        if (value.deduplicationReason === "recent_open_title")
+          throw new Error(
+            tr("Paperclip already has an open issue with this title."),
+          );
+        if (value.visibility !== "private")
+          throw new Error(
+            tr("Paperclip could not confirm task creation. Try again."),
+          );
+        const isAiIssue =
+          value.status !== "backlog" &&
+          typeof value.description === "string" &&
+          value.description.startsWith(AI_WORK_INSTRUCTION);
+        if (!isAiIssue && !value.deduplicated)
+          throw new Error(
+            tr("Paperclip could not confirm task creation. Try again."),
+          );
+        const saved = paperclipIssue(
+          await api({
+            op: isAiIssue ? "link_ai_work" : "link_paperclip_issue",
+            doc_id: task.doc_id,
+            fingerprint: task.fingerprint,
+            issue,
+          }),
+        );
+        if (!saved) throw new Error(tr("Invalid data."));
+        if (isAiIssue && saved.id === issue.id) started++;
+        else linked++;
+      } catch (e) {
+        const reason = e instanceof Error ? i18n.message(e.message) : String(e);
+        failures.push(String(task.issue.title) + " · " + reason);
+      }
+    }
+    notice(
+      tr("{started} assigned, {linked} already in Paperclip, {failed} failed.", {
+        started,
+        linked,
+        failed: failures.length,
+      }),
+    );
+    if (failures.length) error(failures.join("\n"));
+  } catch (e) {
+    notice("");
+    error(e);
+  } finally {
+    aiStarting = false;
+    await invalidate();
+    renderList();
+    void syncAiWork();
+  }
 }
 async function refresh() {
   try {
@@ -238,6 +341,10 @@ const db = {
 };
 root.innerHTML = `<main><div class="heading"><div><h1>Personal Task Board</h1><p class="subtitle" id="subtitle">Your tasks from Outlook, Teams, and Fyxer.</p></div><div class="heading-actions"><button id="theme" type="button" aria-label="Switch between light and dark mode">◐</button><button id="add" class="primary" type="button">+ Task</button></div></div><div id="error" class="error" role="alert" hidden></div><div id="notice" class="notice" role="status" hidden></div><div id="stats" class="stats"></div><details class="sources" id="source-panel"><summary id="source-summary"></summary><div id="source-grid" class="source-grid"></div><div id="setup" class="setup"></div></details><div class="controls"><div id="kind-tabs" class="segmented" aria-label="Ownership"></div><div id="status-tabs" class="segmented" aria-label="Task status"></div><select id="area" aria-label="Filter by area"><option value="">All areas</option></select><input id="search" type="search" placeholder="Search: title, person, meeting" aria-label="Search tasks"></div><div id="list" aria-live="polite"></div><p class="footer-note">Personal Task Board · Your edits are preserved during future imports. Delegated tasks are for tracking and do not assign work.</p></main><dialog id="editor" aria-labelledby="editor-title"><div class="dialog-head"><h2 id="editor-title">Edit task</h2><button id="close-editor" type="button" aria-label="Close dialog">×</button></div><form id="task-form"><div class="form-grid"><label class="wide">Task<input name="title" required maxlength="500" placeholder="What is the next concrete step?"></label><label>Ownership<select name="kind"><option value="mine">My task</option><option value="delegated">Delegated</option></select></label><label id="owner-label">Person<input name="owner" maxlength="300"></label><label>Due date<input name="due" type="date"></label><label>Priority<select name="prio"><option value="1">P1 · High</option><option value="2">P2 · Normal</option><option value="3">P3 · Low</option></select></label><label>Status<select name="status"></select></label><label>Area<select name="area"></select></label><label id="category-label">Readiness<select name="category"><option value="direct">Ready to do</option><option value="partial">Partial</option><option value="blocked">Blocked</option></select></label><label class="check-label"><input type="checkbox" name="hr">Personnel</label><label class="wide">Your note<textarea name="note" maxlength="8000" placeholder="Your thoughts and next steps"></textarea></label><label class="wide">How the assistant can help<textarea name="help" maxlength="8000"></textarea></label><label class="wide">Required input / Context<textarea name="needs" maxlength="8000"></textarea></label></div><div id="editor-error" class="error" role="alert" hidden></div><div class="footer"><button id="cancel" type="button">Cancel</button><button type="submit" class="primary">Save</button></div></form></dialog>`;
 const selectArea = document.querySelector<HTMLSelectElement>("#area")!;
+const batchButton = button("", () => void startAiWork({ allReady: true }));
+batchButton.id = "start-ready-tasks";
+batchButton.hidden = true;
+document.querySelector(".controls")!.append(batchButton);
 const form = document.querySelector<HTMLFormElement>("#task-form")!;
 const dialog = document.querySelector<HTMLDialogElement>("#editor")!;
 root.insertAdjacentHTML(
@@ -365,18 +472,20 @@ issueForm.onsubmit = async (event) => {
   for (const field of issueDraftFields) field.disabled = true;
   const assignee = issueAssignee.value;
   try {
-    createdIssue ??= await createPaperclipIssue(issueTaskId, {
-      title,
-      description: issueDescription.value.trim() || null,
-      priority: issuePriority.value,
-      ...(assignee.startsWith("agent:") && {
-        assigneeAgentId: assignee.slice(6),
-      }),
-      ...(assignee.startsWith("user:") && {
-        assigneeUserId: assignee.slice(5),
-      }),
-      ...(assignee === "me" && { assigneeUserId: data.ownerUserId }),
-    });
+    createdIssue ??= (
+      await createPaperclipIssue(issueTaskId, {
+        title,
+        description: issueDescription.value.trim() || null,
+        priority: issuePriority.value,
+        ...(assignee.startsWith("agent:") && {
+          assigneeAgentId: assignee.slice(6),
+        }),
+        ...(assignee.startsWith("user:") && {
+          assigneeUserId: assignee.slice(5),
+        }),
+        ...(assignee === "me" && { assigneeUserId: data.ownerUserId }),
+      })
+    ).issue;
     const linked = paperclipIssue(
       await api({
         op: "link_paperclip_issue",
@@ -835,6 +944,16 @@ function sourceLink(s: Source) {
   return row;
 }
 function renderList() {
+  const canStart = Boolean(issuesPath && data.supportsPaperclipTaskCreation);
+  const readyCount = data.tasks.filter(
+    (task) => task.category === "direct" && canStartAiWork(task),
+  ).length;
+  batchButton.hidden =
+    !canStart || kind !== "mine" || view === "done" || !readyCount;
+  batchButton.disabled = aiStarting;
+  batchButton.textContent = tr("Do all ready tasks with AI ({count})", {
+    count: readyCount,
+  });
   const today = localDay(),
     q = search.trim().toLocaleLowerCase(i18n.locale);
   const items = data.tasks
@@ -919,6 +1038,8 @@ function renderList() {
     if (!tasks) continue;
     list.append(el("h2", name + " · " + tasks.length, "group-title"));
     for (const t of tasks) {
+      const ai =
+        t.aiWork && !t.aiWork.finished ? aiUpdates.get(t.doc_id) : null;
       const article = el(
         "article",
         undefined,
@@ -997,6 +1118,19 @@ function renderList() {
       if (t.autoDone)
         badges.append(el("span", tr("Automatically completed"), "badge"));
       if (t.hr) badges.append(el("span", tr("Personnel"), "badge"));
+      if (t.aiWork && !t.aiWork.finished && t.status !== "done") {
+        const label =
+          ai?.status === "done"
+            ? "AI result ready"
+            : ai?.status === "blocked" || ai?.status === "cancelled"
+              ? "AI task needs attention"
+              : ai?.status === "in_review"
+                ? "AI result in review"
+                : ai?.status === "in_progress"
+                  ? "AI working"
+                  : "Assigned to AI";
+        badges.append(el("span", tr(label), "badge"));
+      }
       if (t.handoff && !t.paperclipIssue && t.status === "open")
         badges.append(
           el(
@@ -1019,6 +1153,19 @@ function renderList() {
         ),
       );
       body.append(badges);
+      if (canStart && canStartAiWork(t)) {
+        const start = button(
+          tr("Do with AI"),
+          () => void startAiWork({ doc_id: t.doc_id }),
+          "ai-start",
+        );
+        start.disabled = aiStarting;
+        start.setAttribute(
+          "aria-label",
+          tr("Do “{title}” with AI", { title: t.title }),
+        );
+        body.append(start);
+      }
       const toggle = button(
         "",
         () => {
@@ -1040,6 +1187,7 @@ function renderList() {
         const dl = el("dl");
         for (const [label, value] of [
           [tr("Latest update"), t.hint],
+          [tr("AI result"), t.aiWork?.result ?? ai?.result?.summary],
           [tr("Completion evidence"), t.autoDone ? t.completionEvidence : ""],
           [tr("How the assistant can help"), t.help],
           [tr("Required input / Context"), t.needs],
@@ -1073,7 +1221,8 @@ function renderList() {
             tr("Open {identifier}", { identifier: issue.identifier }),
             "source-link",
           );
-          link.href = `${issuesPath}/${encodeURIComponent(issue.id)}`;
+          const result = t.aiWork?.result || ai?.result;
+          link.href = `${issuesPath}/${encodeURIComponent(issue.id)}${result ? `#document-${AI_RESULT_KEY}` : ""}`;
           link.target = "_top";
           link.dataset.paperclipIssue = issue.id;
           actions.append(link);
@@ -1137,11 +1286,61 @@ async function invalidate() {
     refreshPending = false;
   }
 }
+async function syncAiWork() {
+  if (aiPolling || document.hidden || !data.supportsPaperclipTaskCreation)
+    return;
+  const tracked = data.tasks.filter(
+    (task) =>
+      task.paperclipIssue &&
+      task.aiWork &&
+      !task.aiWork.finished &&
+      task.status !== "done",
+  );
+  if (!tracked.length) return;
+  aiPolling = true;
+  try {
+    let completed = 0;
+    for await (const { chunk, updates } of readAiUpdates(companyApi, tracked)) {
+      const results = [];
+      for (const task of chunk) {
+        const update = updates.get(task.doc_id);
+        if (!update) continue;
+        aiUpdates.set(task.doc_id, update);
+        if (update.status === "done" && update.result?.completed)
+          results.push({
+            doc_id: task.doc_id,
+            issueId: task.paperclipIssue!.id,
+            body: update.body,
+          });
+      }
+      if (results.length) {
+        const result = await api({ op: "complete_ai_work", results });
+        completed += result.completed;
+      }
+    }
+    if (completed) await refresh();
+    else renderList();
+  } catch {
+    // Keep the linked issue available and retry when the board is next checked.
+  } finally {
+    aiPolling = false;
+  }
+}
 render();
-void refresh();
+void refresh().then(syncAiWork);
 if (companyId) {
   const unsub = db.collection("tasks").onSnapshot(() => {
     void invalidate();
   });
-  window.addEventListener("pagehide", unsub, { once: true });
+  const timer = window.setInterval(() => void syncAiWork(), 20000);
+  document.addEventListener("visibilitychange", syncAiWork);
+  window.addEventListener(
+    "pagehide",
+    () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncAiWork);
+      unsub();
+    },
+    { once: true },
+  );
 }

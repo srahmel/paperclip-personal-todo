@@ -32,6 +32,25 @@ export const german: Record<string, string> = {
   Waiting: "Wartet",
   Done: "Erledigt",
   "Ready to do": "Direkt machbar",
+  "Do with AI": "Mit KI erledigen",
+  "Do “{title}” with AI": "„{title}“ mit KI erledigen",
+  "Do all ready tasks with AI ({count})":
+    "Alle direkt machbaren Aufgaben mit KI erledigen ({count})",
+  "Starting task {current} of {total}…":
+    "Starte Aufgabe {current} von {total} …",
+  "{started} assigned, {linked} already in Paperclip, {failed} failed.":
+    "{started} übergeben, {linked} bereits in Paperclip, {failed} fehlgeschlagen.",
+  "No eligible tasks to start.": "Keine startbaren Aufgaben vorhanden.",
+  "No available agent can take these tasks.":
+    "Derzeit kann kein verfügbarer Agent diese Aufgaben übernehmen.",
+  "Paperclip already has an open issue with this title.":
+    "In Paperclip gibt es bereits eine offene Aufgabe mit diesem Titel.",
+  "AI result ready": "KI-Ergebnis verfügbar",
+  "AI task needs attention": "KI-Aufgabe braucht Rückmeldung",
+  "AI result in review": "KI-Ergebnis wird geprüft",
+  "AI working": "KI bearbeitet die Aufgabe",
+  "Assigned to AI": "An KI übergeben",
+  "AI result": "KI-Ergebnis",
   Partial: "Teilweise",
   Blocked: "Blockiert",
   "Fyxer meetings": "Fyxer-Meetings",

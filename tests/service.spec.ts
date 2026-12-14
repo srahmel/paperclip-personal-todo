@@ -20,6 +20,7 @@ import {
   makeTask,
   mergeTask,
   source,
+  type Task,
 } from "../src/model.js";
 import manifest from "../src/manifest.js";
 import { pluginManifestV1Schema } from "@paperclipai/shared";
@@ -93,6 +94,110 @@ afterAll(async () => {
   await db.close();
 });
 describe("persistent personal tasks", () => {
+  it("uses the current readiness on bulk starts and accepts a single non-ready task", async () => {
+    const agents = [
+      { id: "chief", role: "ceo", reportsTo: null, status: "idle" },
+      { id: "review", role: "qa", reportsTo: "chief", status: "idle" },
+    ] as Awaited<ReturnType<PluginContext["agents"]["list"]>>;
+    vi.mocked(context.agents.list)
+      .mockResolvedValueOnce(agents)
+      .mockResolvedValueOnce(agents);
+    async function add(title: string, fields: Record<string, unknown> = {}) {
+      return (await service.command(scope, {
+        op: "create",
+        task: { title, category: "direct", ...fields },
+      })) as Task;
+    }
+    const ready = await add("Summarize the test results");
+    const partial = await add("Prepare the next step", { category: "partial" });
+    await add("Personnel test fixture", { hr: true });
+    await add("Delegated test fixture", {
+      kind: "delegated",
+      owner: "Example",
+    });
+    await add("Completed test fixture", { status: "done" });
+    await expect(
+      service.command(scope, { op: "prepare_ai_work", allReady: true }),
+    ).resolves.toMatchObject({
+      tasks: [
+        {
+          doc_id: ready.doc_id,
+          issue: {
+            assigneeAgentId: "chief",
+            executionPolicy: {
+              stages: [
+                { type: "review", participants: [{ agentId: "review" }] },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    await expect(
+      service.command(scope, { op: "prepare_ai_work", doc_id: partial.doc_id }),
+    ).resolves.toMatchObject({ tasks: [{ doc_id: partial.doc_id }] });
+    await expect(
+      service.command(
+        { ...scope, userId: "other-owner" },
+        { op: "prepare_ai_work", allReady: true },
+      ),
+    ).resolves.toEqual({ tasks: [] });
+  });
+
+  it("only closes the linked card on evidenced completion and preserves a manual reopening", async () => {
+    vi.mocked(context.agents.list).mockResolvedValueOnce([
+      { id: "chief", role: "ceo", reportsTo: null, status: "idle" },
+    ] as Awaited<ReturnType<PluginContext["agents"]["list"]>>);
+    const created = (await service.command(scope, {
+      op: "create",
+      task: { title: "Summarize the test results" },
+    })) as Task;
+    const draft = (await service.command(scope, {
+      op: "prepare_ai_work",
+      doc_id: created.doc_id,
+    })) as { tasks: { fingerprint: string }[] };
+    const issue = {
+      id: "38099a53-7c5e-4074-9cb0-9354cc3aefbd",
+      identifier: "EXAMPLE-17",
+    };
+    await service.command(scope, {
+      op: "link_ai_work",
+      doc_id: created.doc_id,
+      fingerprint: draft.tasks[0]!.fingerprint,
+      issue,
+    });
+    const complete = (body: string, issueId = issue.id) =>
+      service.command(scope, {
+        op: "complete_ai_work",
+        results: [{ doc_id: created.doc_id, issueId, body }],
+      });
+    const outcome =
+      "## Completed task\n\nReport ready.\n\n## Evidence\n\nTest fixture";
+    await expect(
+      complete("## Next action\n\nWaiting for approval"),
+    ).resolves.toEqual({
+      completed: 0,
+    });
+    await expect(complete(outcome, "different-issue")).resolves.toEqual({
+      completed: 0,
+    });
+    await expect(complete(outcome)).resolves.toEqual({ completed: 1 });
+    const [finished] = await service.tasks(scope);
+    expect(finished).toMatchObject({
+      status: "done",
+      autoDone: true,
+      completionEvidence: issue.identifier,
+      aiWork: { result: "Report ready.", finished: true },
+    });
+    await service.command(scope, {
+      op: "update",
+      doc_id: created.doc_id,
+      revision: finished!.revision,
+      patch: { status: "open" },
+    });
+    await expect(complete(outcome)).resolves.toEqual({ completed: 0 });
+  });
+
   it("hands off only new eligible entries, retries with the same key and links the result", async () => {
     await service.command(scope, { op: "configure", agentId: "agent-a" });
     const eligible = {

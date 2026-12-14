@@ -11,15 +11,17 @@ import type {
 import { createService } from "../src/service.js";
 import { localDay, type PaperclipIssue } from "../src/model.js";
 import { resolveLocale } from "../src/i18n.js";
+import { AI_RESULT_KEY, AI_WORK_INSTRUCTION } from "../src/ai-work.js";
 const ns = "plugin_personal_todo_f8dc7ec3ac",
   db = new PGlite();
 await db.exec("CREATE SCHEMA " + ns);
-await db.exec(
-  await readFile(
-    new URL("../migrations/001_tasks.sql", import.meta.url),
-    "utf8",
-  ),
-);
+for (const migration of ["001_tasks.sql", "002_automatic_handoff.sql"])
+  await db.exec(
+    await readFile(
+      new URL(`../migrations/${migration}`, import.meta.url),
+      "utf8",
+    ),
+  );
 const clients = new Set<import("node:http").ServerResponse>();
 const previewAgents = [
   {
@@ -32,7 +34,7 @@ const previewAgents = [
   {
     id: "b5725746-7bfb-4a6e-a9fb-67f18d3625fd",
     name: "Example Specialist",
-    role: "engineer",
+    role: "qa",
     reportsTo: "24327172-f799-4a3d-b603-523d4a289b27",
     status: "idle",
   },
@@ -49,6 +51,10 @@ const previewIssues = new Map<
   PaperclipIssue & {
     assigneeAgentId?: string | null;
     assigneeUserId?: string | null;
+    title: string;
+    status: string;
+    visibility: string;
+    description?: string | null;
   }
 >();
 const ctx = {
@@ -136,6 +142,20 @@ const rows = [
     status: "doing",
   },
   {
+    title: "Fasse das Testprotokoll zusammen",
+    area: "software",
+    prio: 2,
+    category: "direct",
+    due: null,
+  },
+  {
+    title: "Bereite den Versand der Beispielantwort vor",
+    area: "org",
+    prio: 2,
+    category: "direct",
+    due: null,
+  },
+  {
     title:
       "Bereite die nächste Software-Abnahme mit einem bewusst längeren Titel für die mobile Ansicht vor",
     area: "software",
@@ -206,6 +226,35 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ users: previewUsers }));
       return;
     }
+    if (url.pathname === "/api/companies/preview/issues/summaries") {
+      const ids = new Set(url.searchParams.get("ids")?.split(","));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(
+          [...previewIssues.values()]
+            .filter((issue) => ids.has(issue.id))
+            .map(({ id, status }) => ({ id, status })),
+        ),
+      );
+      return;
+    }
+    const documentMatch = url.pathname.match(
+      /^\/api\/issues\/([^/]+)\/documents\/([^/]+)$/,
+    );
+    if (documentMatch?.[2] === AI_RESULT_KEY) {
+      const issue = [...previewIssues.values()].find(
+        (item) => item.id === documentMatch[1],
+      );
+      const body =
+        issue?.status === "done"
+          ? "## Completed task\n\nDas synthetische Testprotokoll ist ausgewertet.\n\n## Evidence\n\nPreview test protocol"
+          : issue?.status === "blocked"
+            ? "## Next action\n\nDie Beispielantwort steht bereit. Der Versand erfordert Freigabe."
+            : null;
+      res.writeHead(body ? 200 : 404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ body }));
+      return;
+    }
     if (url.pathname.startsWith("/preview/issues/")) {
       const id = url.pathname.split("/").at(-1);
       const issue = [...previewIssues.values()].find(
@@ -241,6 +290,7 @@ const server = createServer(async (req, res) => {
       ) {
         const issue = createIssueSchema.parse(payload);
         if (
+          !issue.title ||
           issue.visibility !== "private" ||
           !issue.idempotencyKey ||
           (issue.assigneeAgentId &&
@@ -257,9 +307,20 @@ const server = createServer(async (req, res) => {
             "Expected a private draft with a valid assignee and an idempotency key",
           );
         const existing = previewIssues.get(issue.idempotencyKey);
+        const ai =
+          issue.status === "todo" &&
+          issue.description?.startsWith(AI_WORK_INSTRUCTION);
         const result = existing ?? {
           id: randomUUID(),
           identifier: `PREVIEW-${previewIssues.size + 1}`,
+          title: issue.title,
+          status: ai
+            ? issue.title.includes("Versand")
+              ? "blocked"
+              : "done"
+            : issue.status,
+          visibility: issue.visibility,
+          description: issue.description,
           assigneeAgentId: issue.assigneeAgentId,
           assigneeUserId: issue.assigneeUserId,
         };
@@ -267,7 +328,17 @@ const server = createServer(async (req, res) => {
         res.writeHead(existing ? 200 : 201, {
           "Content-Type": "application/json",
         });
-        res.end(JSON.stringify(result));
+        res.end(
+          JSON.stringify(
+            existing
+              ? {
+                  ...result,
+                  deduplicated: true,
+                  deduplicationReason: "idempotency_key",
+                }
+              : result,
+          ),
+        );
         return;
       }
       const value = await service.api({
@@ -286,7 +357,12 @@ const server = createServer(async (req, res) => {
       return;
     }
     let html = await readFile(
-      new URL("../dist/ui/board.html", import.meta.url),
+      new URL(
+        process.argv.includes("--preview-build")
+          ? "../dist/preview/ui/board.html"
+          : "../dist/ui/board.html",
+        import.meta.url,
+      ),
       "utf8",
     );
     const locale = resolveLocale(url.searchParams.get("lang"));
