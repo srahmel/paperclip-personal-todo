@@ -3,3 +3,14 @@ node_modules
 .paperclip-sdk
 __pycache__/
 *.pyc
+
+# Local environment files; keep shareable templates.
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Operating system metadata.
+.DS_Store
+Thumbs.db
